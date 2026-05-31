@@ -6,7 +6,7 @@ Command-line interface for Git Stats tool.
 import sys
 import os
 
-from .git_analyzer import GitAnalyzer
+from git_analyzer import GitAnalyzer
 
 
 def main():
@@ -96,19 +96,18 @@ def main():
     # Launch graph dashboard
     if launch_graph:
         import subprocess
-        import os
-        
+
         # Get the directory containing the streamlit app
         app_dir = os.path.dirname(os.path.abspath(__file__))
         app_path = os.path.join(app_dir, 'streamlit_app.py')
-        
+
         print("🚀 Launching Streamlit dashboard...")
         print("📊 The dashboard will open in your default web browser")
         print("🛑 Press Ctrl+C to stop the dashboard")
-        
+
         try:
-            # Launch streamlit app
-            subprocess.run(['streamlit', 'run', app_path], check=True)
+            # Launch via the current interpreter so it works without activating the venv
+            subprocess.run([sys.executable, '-m', 'streamlit', 'run', app_path], check=True)
         except subprocess.CalledProcessError as e:
             print(f"Error launching Streamlit: {e}")
             return 1

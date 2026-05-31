@@ -47,3 +47,10 @@ recent_stats.json
 
 # Streamlit logs
 streamlit.log
+*.log
+
+# Local study config — real employee names/emails. NEVER commit.
+cohort_config.py
+
+# Generated analysis outputs (per-engineer productivity data, charts)
+results/
