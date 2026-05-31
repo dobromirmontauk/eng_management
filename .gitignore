@@ -10,3 +10,7 @@ py/lever/*.sh
 py/lever/*.csv
 py/lever/*.json
 py/lever/*.png
+
+# git-stats local repo clone caches (large, regenerable)
+.repocache/
+.repocache_blobs/

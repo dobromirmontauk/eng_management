@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 import sys
 import os
 
-from .git_analyzer import GitAnalyzer
+from git_analyzer import GitAnalyzer
 
 
 def main():
