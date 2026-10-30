@@ -47,6 +47,22 @@ def load_people():
 
 
 @st.cache_data
+def load_summary():
+    """Tagged per-week summary (has rel_week / phase / ignore) for the event-study view."""
+    s = pd.read_csv(os.path.join(_RES, "cohort_weekly.csv"))
+    s["wip"] = s["all"] - s["main"]
+    s["rel_week"] = pd.to_numeric(s.get("rel_week"), errors="coerce")
+    if "ignore" in s:
+        s["ignore"] = s["ignore"].astype(str).str.strip().str.lower().isin(["true", "1"])
+    else:
+        s["ignore"] = False
+    return s
+
+
+ALIGN = 8
+
+
+@st.cache_data
 def load_ignore():
     p = os.path.join(_RES, "cohort_ignore_weeks.csv")
     if not os.path.exists(p):
@@ -92,7 +108,8 @@ def main():
     excluded = meta.loc[~inc_mask, ["username", "first_commit", "last_commit", "reason"]]
 
     st.sidebar.header("Controls")
-    view = st.sidebar.radio("View", ["Per-engineer (by repo)", "Team total (by engineer)"])
+    view = st.sidebar.radio("View", ["Per-engineer (by repo)", "Team total (by engineer)",
+                                     "AI event study (±8wk, by engineer)"])
     METRIC_OPTS = {
         "all — total commits (effort)": "all",
         "main — default-branch (≈ merged PRs)": "main",
@@ -181,7 +198,7 @@ def main():
         if over:
             st.caption(f"⚠️ Bars clipped at {ycap}/wk for: {', '.join(over)} (data retains true values).")
 
-    else:  # Team total (by engineer)
+    elif view.startswith("Team total"):
         sel = [p for p in ORDER if p in people]
         color = {name: PALETTE[i % len(PALETTE)] for i, name in enumerate(ORDER)}
         fig = go.Figure()
@@ -200,6 +217,64 @@ def main():
                           yaxis_title=f"{metric} {unit}", margin=dict(t=30))
         st.plotly_chart(fig, use_container_width=True)
         st.caption(f"Team peak: {int(team.max())} {metric} commits in one week.")
+
+    else:  # AI event study — aligned to each engineer's own adoption week (rel_week 0)
+        s = load_summary()
+        s = s[s.username.isin(people) & s.rel_week.notna()]
+        if show_ignore:
+            s = s[~s.ignore]
+        s = s[(s.rel_week >= -ALIGN) & (s.rel_week <= ALIGN)]
+        adopters = [n for n in ORDER if n in set(s.username)]
+        if not adopters:
+            st.warning("No adopters (Claude-authored commits) among the selected engineers.")
+        else:
+            # Pre-window fixed at 8 (everyone has full history); post-window adjustable —
+            # slide it out as recent adopters accrue more post-adoption weeks.
+            PRE = ALIGN
+            post = st.sidebar.slider("Weeks after adoption (post-window)", 1, ALIGN, 4,
+                                     help="Pre-window fixed at 8. Larger post = fewer engineers "
+                                          "qualify (recent adopters lack data that far out).")
+            rel = list(range(-PRE, post))            # -8 .. post-1
+            s = s[s.rel_week.isin(rel)]
+            cov = s.groupby("rel_week").username.nunique()
+            color = {name: PALETTE[i % len(PALETTE)] for i, name in enumerate(ORDER)}
+
+            fig = go.Figure()
+            for name in adopters:
+                ser = (s[s.username == name].groupby("rel_week")[metric].sum()
+                       .reindex(rel, fill_value=0))
+                fig.add_trace(go.Bar(x=rel, y=ser.values, name=name, marker_color=color[name],
+                                     hovertemplate=f"{name}<br>rel wk %{{x}}: %{{y}}<extra></extra>"))
+            fig.add_vline(x=-0.5, line=dict(color="black", dash="dash"))
+            fig.update_layout(
+                height=600, barmode="stack", legend=dict(title="engineer"),
+                xaxis=dict(title="weeks relative to each engineer's 1st Claude commit (0 = adoption)",
+                           tickmode="array", tickvals=rel,
+                           ticktext=[f"{r}<br>n={int(cov.get(r, 0))}" for r in rel]),
+                yaxis_title=f"{metric} {unit} (summed across aligned engineers)", margin=dict(t=30))
+            st.plotly_chart(fig, use_container_width=True)
+
+            # Balanced per-engineer before/after: each engineer's own mean over available
+            # weeks, then aggregated across engineers (robust to panel imbalance).
+            need_post = max(3, round(0.75 * post))
+            pre_m, post_m, deltas = [], [], []
+            for name in adopters:
+                sn = s[s.username == name]
+                p = sn[(sn.rel_week >= -PRE) & (sn.rel_week <= -1)][metric]
+                q = sn[(sn.rel_week >= 0) & (sn.rel_week <= post - 1)][metric]
+                if len(p) >= 3 and len(q) >= need_post and p.mean() >= 1:
+                    pre_m.append(p.mean()); post_m.append(q.mean()); deltas.append(q.mean() / p.mean() - 1)
+            if deltas:
+                med = np.median(deltas) * 100
+                mean_d = (np.mean(post_m) / np.mean(pre_m) - 1) * 100
+                st.caption(
+                    f"**−8 / +{post} weeks · n={len(deltas)} engineers · "
+                    f"median per-engineer Δ {metric}/wk = {med:+.0f}%** "
+                    f"({sum(d > 0 for d in deltas)}/{len(deltas)} up; mean {mean_d:+.0f}%).  "
+                    f"`n=` under each bar is engineers with data that week. Vacation/low weeks "
+                    f"{'excluded' if show_ignore else 'included'}.")
+            else:
+                st.caption("Not enough engineers have a full before & after at this window.")
 
 
 if __name__ == "__main__":
